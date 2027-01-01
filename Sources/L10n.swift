@@ -291,8 +291,8 @@ extension L10n {
 
     static var permissionsTitle: String { localized("权限与安全", "Permissions & Security") }
     static var permissionsLead: String {
-        localized("完成必需权限设置后即可使用快捷键模拟输入；权限状态会自动检测刷新。",
-                  "Grant the required permissions below to enable global hotkey typing. Status refreshes automatically.")
+        localized("完成必需权限设置后即可使用快捷键模拟输入；返回应用、切换步骤或点击刷新时会更新权限状态。",
+                  "Grant the required permissions below to enable global hotkey typing. Status refreshes when you return to the app, change steps, or click Refresh.")
     }
     static var badgeRequired: String { localized("必需", "Required") }
     static var badgeOptional: String { localized("可选", "Optional") }

@@ -9,6 +9,35 @@ import Testing
     #expect(PermissionManager.mapAutomationStatus(OSStatus(procNotFound)) == .notDetermined)
 }
 
+@Test func automationStateKeepsConfirmedGrantWhenSystemEventsStops() {
+    var statuses: [OSStatus] = [noErr, OSStatus(procNotFound)]
+    let manager = PermissionManager(
+        checkAX: { _ in true },
+        checkAE: { _ in statuses.removeFirst() },
+        fetchNotificationStatus: { $0(.notDetermined) },
+        requestNotificationAuth: { $0(false) },
+        openURL: { _ in true }
+    )
+
+    #expect(manager.automationState() == .granted)
+    #expect(manager.automationState() == .granted)
+}
+
+@Test func explicitAutomationDenialOverridesConfirmedGrant() {
+    var status: OSStatus = noErr
+    let manager = PermissionManager(
+        checkAX: { _ in true },
+        checkAE: { _ in status },
+        fetchNotificationStatus: { $0(.notDetermined) },
+        requestNotificationAuth: { $0(false) },
+        openURL: { _ in true }
+    )
+
+    #expect(manager.automationState() == .granted)
+    status = OSStatus(errAEEventNotPermitted)
+    #expect(manager.automationState() == .denied)
+}
+
 @Test func requiredPermissionsIgnoreOptionalNotifications() {
     let onlyAX = PermissionSnapshot(accessibility: .granted, automation: .notDetermined, notifications: .granted)
     #expect(!onlyAX.requiredGranted)
