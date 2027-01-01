@@ -28,6 +28,7 @@ jobs:
           for script in build.sh scripts/*.sh; do
             zsh -n "$script"
           done
+          command -v shellcheck >/dev/null || brew install shellcheck
           shellcheck -s bash -x build.sh scripts/*.sh
 
       - name: Run tests
