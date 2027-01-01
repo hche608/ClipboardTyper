@@ -33,10 +33,18 @@ assert_staging_unregistered() {
     done
 }
 
-assert_only_destination_registered() {
+assert_destination_registered() {
     assert_staging_unregistered "$1"
     if ! grep -qxF -- "-f $destination" "$lsregister_log"; then
         echo "$1: destination was not registered" >&2
+        exit 1
+    fi
+}
+
+assert_destination_not_registered() {
+    assert_staging_unregistered "$1"
+    if grep -qxF -- "-f $destination" "$lsregister_log"; then
+        echo "$1: destination was registered" >&2
         exit 1
     fi
 }
@@ -67,7 +75,7 @@ for scenario in copy replace launch; do
         exit 1
     fi
     grep -qx original "$destination/marker"
-    assert_only_destination_registered "$scenario rollback"
+    assert_destination_registered "$scenario rollback"
 done
 mv "$destination" "$root/old.app"
 : > "$lsregister_log"
@@ -95,9 +103,9 @@ grep -qx original "$destination/marker"
 install_bundle dist/ClipboardTyper.app "$destination"
 verify_bundle "$destination"
 [[ ! -e "$destination/marker" ]]
-assert_only_destination_registered "success"
+assert_destination_registered "success"
 : > "$lsregister_log"
 install_bundle dist/ClipboardTyper.app "$destination" package
 verify_bundle "$destination"
-assert_only_destination_registered "package success"
+assert_destination_not_registered "package success"
 echo "Install rollback and replacement passed"

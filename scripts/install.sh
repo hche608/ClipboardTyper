@@ -49,7 +49,7 @@ SWIFT
 install_bundle() (
     local bundle="$1" destination="${2%/}" mode="${3:-install}"
     [[ "$mode" == install || "$mode" == package ]] || return 2
-    local staging="$destination.staging" committed=no replacing=no
+    local staging="$destination.staging" committed=no replacing=no install_mode="$mode"
     mkdir -m 700 "$staging" || return 1
     trap 'restore_install' EXIT
     trap 'exit 1' INT TERM HUP
@@ -76,7 +76,9 @@ install_bundle() (
     if [[ "$mode" == install ]]; then
         open "$destination" || return 1
     fi
-    register_bundle "$destination" || return 1
+    if [[ "$mode" == install ]]; then
+        register_bundle "$destination" || return 1
+    fi
     committed=yes
 )
 
@@ -91,7 +93,7 @@ restore_install() {
             [[ ! -e "$destination" ]] || return 1
             mv "$staging/previous.payload" "$destination" || return 1
         fi
-        if [[ -d "$destination" ]]; then
+        if [[ "$install_mode" == install && -d "$destination" ]]; then
             register_bundle "$destination" || return 1
         fi
     fi
