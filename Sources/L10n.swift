@@ -102,6 +102,14 @@ enum L10n {
         localized("已关闭开机自启", "Launch at Login disabled")
     }
 
+    static var launchAtLoginRequiresApproval: String {
+        localized("请在「系统设置 → 登录项」中允许 ClipboardTyper", "Allow ClipboardTyper in System Settings → Login Items")
+    }
+
+    static var launchAtLoginFailed: String {
+        localized("开机自启设置失败", "Could not update Launch at Login.")
+    }
+
     static var speedSettings: String {
         localized("速度设置...", "Speed Settings...")
     }

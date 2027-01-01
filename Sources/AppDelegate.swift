@@ -1,6 +1,7 @@
 import Cocoa
 import Carbon
 import OSLog
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
@@ -21,8 +22,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var typingRunID = 0
     private var target: pid_t?
     private let onboardingCompletedKey = "onboardingCompleted"
-    private let loginFile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/LaunchAgents/com.hche608.ClipboardTyper.plist")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do { config = try loadConfig() } catch { showError(L10n.loadFailed) }
@@ -78,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             hotkey: hk,
             lastRun: lastRunText,
             memory: latestMemory,
-            launchAtLogin: FileManager.default.fileExists(atPath: loginFile.path),
+            launchAtLogin: SMAppService.mainApp.status == .enabled,
             config: config
         )
     }
@@ -128,11 +127,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func toggleLogin(_ enable: Bool) {
         do {
-            try setLogin(enable, file: loginFile, executable: Bundle.main.executableURL?.path ?? "")
-            notify(enable ? L10n.launchAtLoginEnabled : L10n.launchAtLoginDisabled)
-        } catch CocoaError.fileNoSuchFile where !enable {
-            notify(L10n.launchAtLoginDisabled)
-        } catch { showError(L10n.saveFailed) }
+            let status = try setLaunchAtLogin(
+                enable,
+                status: { SMAppService.mainApp.status },
+                register: { try SMAppService.mainApp.register() },
+                unregister: { try SMAppService.mainApp.unregister() }
+            )
+            if enable && status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+                notify(L10n.launchAtLoginRequiresApproval)
+            } else {
+                notify(enable ? L10n.launchAtLoginEnabled : L10n.launchAtLoginDisabled)
+            }
+        } catch {
+            Logger.app.error("Launch at Login failed: \(error.localizedDescription)")
+            showError(L10n.launchAtLoginFailed)
+        }
         popoverController?.update(currentPopoverState())
     }
 

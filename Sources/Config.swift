@@ -1,6 +1,7 @@
 import Foundation
 import Carbon
 import Cocoa
+import ServiceManagement
 
 let configDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/ClipboardTyper")
 let configFile = configDir.appendingPathComponent("config.json")
@@ -153,14 +154,22 @@ func saveConfig(_ config: AppConfig, to file: URL = configFile) throws {
     try encoder.encode(config).write(to: file, options: .atomic)
 }
 
-func setLogin(_ enabled: Bool, file: URL, executable: String) throws {
-    guard enabled else { return try FileManager.default.removeItem(at: file) }
-    guard !executable.isEmpty else { throw CocoaError(.fileNoSuchFile) }
-    let plist: [String: Any] = ["Label": "com.hche608.ClipboardTyper",
-                                "ProgramArguments": [executable], "RunAtLoad": true]
-    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try data.write(to: file, options: .atomic)
+@discardableResult
+func setLaunchAtLogin(
+    _ enabled: Bool,
+    status: () -> SMAppService.Status,
+    register: () throws -> Void,
+    unregister: () throws -> Void
+) throws -> SMAppService.Status {
+    let current = status()
+    if enabled {
+        if current != .enabled && current != .requiresApproval {
+            try register()
+        }
+    } else if current == .enabled || current == .requiresApproval {
+        try unregister()
+    }
+    return status()
 }
 
 func changeBinding(from old: AppConfig, to candidate: AppConfig,

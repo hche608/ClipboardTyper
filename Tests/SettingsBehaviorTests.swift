@@ -55,13 +55,31 @@ import Testing
     try Data("invalid".utf8).write(to: file)
     #expect(throws: Error.self) { try loadConfig(from: file) }
     #expect(try Data(contentsOf: file) == Data("invalid".utf8))
-    let login = root.appendingPathComponent("login.plist")
-    try setLogin(true, file: login, executable: "/Apps/A & B")
-    let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: login), format: nil)
-    #expect((plist as? [String: Any])?["ProgramArguments"] as? [String] == ["/Apps/A & B"])
-    try setLogin(false, file: login, executable: "")
-    #expect(FileManager.default.fileExists(atPath: login.path) == false)
-    #expect(throws: Error.self) { try setLogin(false, file: login, executable: "") }
+    var registered = 0
+    var unregistered = 0
+    #expect(throws: Error.self) {
+        try setLaunchAtLogin(
+            true,
+            status: { .notRegistered },
+            register: { throw CocoaError(.fileWriteUnknown) },
+            unregister: { unregistered += 1 }
+        )
+    }
+    try setLaunchAtLogin(true, status: { .notRegistered },
+                         register: { registered += 1 }, unregister: { unregistered += 1 })
+    #expect(registered == 1 && unregistered == 0)
+
+    try setLaunchAtLogin(true, status: { .enabled },
+                         register: { registered += 1 }, unregister: { unregistered += 1 })
+    #expect(registered == 1)
+
+    try setLaunchAtLogin(false, status: { .notRegistered },
+                         register: { registered += 1 }, unregister: { unregistered += 1 })
+    #expect(unregistered == 0)
+
+    try setLaunchAtLogin(false, status: { .enabled },
+                         register: { registered += 1 }, unregister: { unregistered += 1 })
+    #expect(unregistered == 1)
 }
 
 @Test func rejectedHotkeyRestoresPrevious() {

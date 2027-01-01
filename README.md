@@ -66,7 +66,7 @@ system clipboard, which is not cleared on close.
 - ⚡ Speed presets (Fast / Balanced / Safe)
 - 🛡 Batch key code sending to avoid Sticky Keys
 - 🐛 Debug window (event monitor + memory tracker)
-- 🚀 Launch at Login (LaunchAgent)
+- 🚀 Launch at Login (SMAppService)
 - 📊 Structured logging via OSLog (filterable in Console.app)
 
 ## How it works
@@ -151,8 +151,7 @@ Shift changes, special keys and network delay can reduce actual throughput.
 
 - Unsupported characters, including Chinese characters and emoji, are skipped and counted. CRLF, LF and CR each produce one Return.
 - US QWERTY mapping is fixed. A different target layout or active IME can change the output.
-- The build uses local ad-hoc signing. macOS may require new permissions after a rebuild.
-- Launch at Login records the current executable path. Toggle it off and on again after moving the app.
+- The build uses local ad-hoc signing. macOS may require new permissions or re-enabling Launch at Login after a rebuild or move.
 
 ## Build and test
 
