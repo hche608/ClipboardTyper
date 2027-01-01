@@ -2,310 +2,451 @@ import Cocoa
 import Carbon
 import OSLog
 
-// MARK: - App Delegate
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private var statusItem: NSStatusItem!
+    private let popover = NSPopover()
+    private var popoverController: MenuPopoverViewController?
+    private let menuMemory = MemoryMonitor()
+    private let permissionManager = PermissionManager()
+    private var latestSnapshot = PermissionSnapshot(accessibility: .denied, automation: .notDetermined, notifications: .notDetermined)
+    private var lastRunText = L10n.popoverLastRunEmpty
+    private var latestMemory = ""
+    private var statusResetWorkItem: DispatchWorkItem?
+    private var debugWindow: DebugWindow?
+    private var activeWindow: ManagedWindow?
+    private var config = AppConfig.defaultConfig
+    private var binding: EventHotKeyRef?
+    private var handlerInstalled = false
+    private var engine: TypingEngine?
+    private var typingRunID = 0
+    private var target: pid_t?
+    private let onboardingCompletedKey = "onboardingCompleted"
+    private let loginFile = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/LaunchAgents/com.hche608.ClipboardTyper.plist")
 
-class AppDelegate: NSObject, NSApplicationDelegate {
-    var statusItem: NSStatusItem!
-    var hotKeyRef: EventHotKeyRef?
-    var currentConfig: AppConfig = loadConfig()
-    var hotkeyMenuItem: NSMenuItem!
-    var memoryMenuItem: NSMenuItem!
-    var menuMemoryMonitor = MemoryMonitor()
-    // debugWindow is held separately because it's a singleton (reopen shows existing).
-    // activeWindow is for transient windows (speed settings, hotkey recorder) — one at a time.
-    var debugWindow: DebugWindow?
-    var activeWindow: ManagedWindow?
-    let typingEngine = TypingEngine()
-    private var eventHandlerInstalled = false
-    
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Logger.app.notice("Application launching")
-        // Request notification permission once at launch (not on every send).
-        NotificationManager.shared.requestAuthorization()
-        checkAccessibilityPermission()
-        
-        // SF Symbol "keyboard" as template image adapts to light/dark mode automatically.
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = statusItem.button {
-            if let image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "ClipboardTyper") {
-                image.isTemplate = true
-                button.image = image
-            } else {
-                button.title = "⌨️"
-            }
-        }
-        
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "ClipboardTyper v2", action: nil, keyEquivalent: ""))
-        
-        hotkeyMenuItem = NSMenuItem(title: L10n.hotkey + currentConfig.displayString, action: nil, keyEquivalent: "")
-        menu.addItem(hotkeyMenuItem)
-        
-        // Memory display: updates every 2s while menu is open via NSMenuDelegate.
-        memoryMenuItem = NSMenuItem(title: "Memory: --", action: nil, keyEquivalent: "")
-        memoryMenuItem.isEnabled = false
-        menu.addItem(memoryMenuItem)
-        
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: L10n.changeHotKey, action: #selector(changeHotKey), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: L10n.speedSettings, action: #selector(showSpeedSettings), keyEquivalent: ""))
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: L10n.launchAtLogin, action: #selector(toggleLaunchAtLogin(_:)), keyEquivalent: ""))
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: L10n.debugMenuTitle, action: #selector(showDebugWindow), keyEquivalent: "d"))
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: L10n.quit, action: #selector(quit), keyEquivalent: "q"))
-        statusItem.menu = menu
-        menu.delegate = self
-        
-        updateLaunchAtLoginMenuItem()
-        registerHotKey()
-        
-        sendNotification(title: L10n.appName, body: L10n.launched + currentConfig.displayString)
-    }
-    
-    // MARK: - Hot Key Registration
-    
-    func registerHotKey() {
-        if let ref = hotKeyRef {
-            UnregisterEventHotKey(ref)
-            hotKeyRef = nil
-        }
-        
-        var hotKeyID = EventHotKeyID()
-        hotKeyID.signature = OSType(0x4354_4B59)  // "CTKY" — arbitrary unique 4-char code
-        hotKeyID.id = 1
-        
-        Logger.hotkey.debug("Registering hotkey: keyCode=\(self.currentConfig.keyCode), carbonMods=0x\(String(self.currentConfig.carbonModifiers, radix: 16)), display=\(self.currentConfig.displayString)")
-        
-        let status = RegisterEventHotKey(
-            currentConfig.keyCode,
-            currentConfig.carbonModifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
+        do { config = try loadConfig() } catch { showError(L10n.loadFailed) }
+        buildStatusItem()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(activated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil
         )
-        
-        if status != noErr {
-            Logger.hotkey.error("Hotkey registration failed with status: \(status)")
-            sendNotification(title: L10n.appName, body: L10n.hotkeyRegisterFailed(status))
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil
+        )
+        checkPermissionOnLaunch()
+    }
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        setStatusIcon("keyboard")
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePopover(_:))
+
+        let controller = MenuPopoverViewController(
+            state: currentPopoverState(),
+            actions: .init(
+                stopTyping: { [weak self] in self?.stopTyping() },
+                fixPermissions: { [weak self] in self?.openPermissionsWizard() },
+                changeHotKey: { [weak self] in self?.changeHotKey() },
+                showSpeedSettings: { [weak self] in self?.showSpeedSettings() },
+                openPermissions: { [weak self] in self?.openPermissionsWizard() },
+                openInputTest: { [weak self] in self?.openInputTest() },
+                selectPreset: { [weak self] preset in self?.applyPreset(preset) },
+                toggleLogin: { [weak self] enable in self?.toggleLogin(enable) },
+                showDebug: { [weak self] in self?.showDebugWindow() },
+                quit: { [weak self] in self?.quit() }
+            )
+        )
+        popoverController = controller
+        popover.contentViewController = controller
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+    }
+
+    private func isAutomationReady(_ state: PermissionState) -> Bool {
+        state.isGranted || (UserDefaults.standard.bool(forKey: onboardingCompletedKey) && state != .denied)
+    }
+
+    private func currentPopoverState() -> PopoverState {
+        let axReady = AXIsProcessTrusted()
+        let ready = axReady && isAutomationReady(latestSnapshot.automation)
+        let hk = axReady ? config.displayString : "\(config.displayString) (\(L10n.badgeNeeded))"
+        return PopoverState(
+            ready: ready,
+            typing: engine?.isRunning == true,
+            hotkey: hk,
+            lastRun: lastRunText,
+            memory: latestMemory,
+            launchAtLogin: FileManager.default.fileExists(atPath: loginFile.path),
+            config: config
+        )
+    }
+
+    @objc private func togglePopover(_ sender: Any?) {
+        if popover.isShown {
+            popover.performClose(sender)
             return
         }
-        
-        Logger.hotkey.notice("Hotkey registered successfully: \(self.currentConfig.displayString)")
-        
-        // The event handler only needs to be installed once — it persists across
-        // hotkey re-registrations. Multiple installs would create duplicate handlers.
-        if !eventHandlerInstalled {
-            var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), hotKeyHandler, 1, &eventType, nil, nil)
-            eventHandlerInstalled = true
+        guard let button = statusItem.button else { return }
+        refreshPermissionState(announce: false)
+        popoverController?.update(currentPopoverState())
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        menuMemory.start { [weak self] value in
+            self?.latestMemory = value
+            self?.popoverController?.updateMemory(value)
         }
     }
-    
-    // MARK: - Window Actions
-    
-    @objc func changeHotKey() {
-        // Unregister hotkey while recording to prevent the current hotkey
-        // from triggering typing when the user presses it to re-bind.
-        if let ref = hotKeyRef {
-            UnregisterEventHotKey(ref)
-            hotKeyRef = nil
-        }
-        
-        let window = HotKeyRecorderWindow(currentConfig: currentConfig) { [weak self] newConfig in
-            guard let self = self else { return }
-            self.currentConfig.keyCode = newConfig.keyCode
-            self.currentConfig.control = newConfig.control
-            self.currentConfig.option = newConfig.option
-            self.currentConfig.shift = newConfig.shift
-            self.currentConfig.command = newConfig.command
-            saveConfig(self.currentConfig)
-            self.registerHotKey()
-            self.hotkeyMenuItem.title = L10n.hotkey + self.currentConfig.displayString
-            sendNotification(title: L10n.appName, body: L10n.hotkeyUpdated(self.currentConfig.displayString))
-        }
-        // activeWindow holds a strong reference so the window isn't deallocated immediately.
-        // onClose nils it when the window closes, allowing ARC to reclaim memory.
-        // Also re-registers the hotkey if the user cancelled without confirming.
-        window.onClose = { [weak self] in
-            self?.activeWindow = nil
-            // Re-register hotkey if it wasn't already re-registered by the confirm callback.
-            if self?.hotKeyRef == nil {
-                self?.registerHotKey()
+
+    func popoverDidClose(_ notification: Notification) {
+        menuMemory.stop()
+    }
+
+    private func closePopover() {
+        if popover.isShown { popover.performClose(nil) }
+    }
+
+    private func applyPreset(_ preset: SpeedSettingsWindow.Preset) {
+        var candidate = config
+        preset.apply(to: &candidate)
+        do {
+            try saveConfig(candidate)
+            config = candidate
+            if let speedWin = activeWindow as? SpeedSettingsWindow {
+                activeWindow = nil
+                speedWin.close()
             }
+        } catch {
+            showError(L10n.saveFailed)
         }
-        activeWindow = window
-        window.showWindow()
+        popoverController?.update(currentPopoverState())
     }
-    
-    @objc func showSpeedSettings() {
-        let window = SpeedSettingsWindow(config: currentConfig) { [weak self] updatedConfig in
-            guard let self = self else { return }
-            self.currentConfig = updatedConfig
-            saveConfig(updatedConfig)
-            sendNotification(title: L10n.appName, body: L10n.speedUpdated)
+
+    private func toggleLogin(_ enable: Bool) {
+        do {
+            try setLogin(enable, file: loginFile, executable: Bundle.main.executableURL?.path ?? "")
+            notify(enable ? L10n.launchAtLoginEnabled : L10n.launchAtLoginDisabled)
+        } catch CocoaError.fileNoSuchFile where !enable {
+            notify(L10n.launchAtLoginDisabled)
+        } catch { showError(L10n.saveFailed) }
+        popoverController?.update(currentPopoverState())
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    private func notify(_ message: String) { sendNotification(title: L10n.appName, body: message) }
+
+    private func showError(_ message: String) {
+        Logger.app.error("\(message)")
+        let alert = NSAlert()
+        alert.messageText = L10n.appName
+        alert.informativeText = message
+        alert.runModal()
+    }
+}
+
+// MARK: - Input
+extension AppDelegate {
+    @objc private func activated(_ event: Notification) {
+        let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if app?.processIdentifier != target { engine?.cancel(.focus) }
+    }
+
+    @objc private func stopTyping() { engine?.cancel() }
+
+    fileprivate func trigger() {
+        guard binding != nil, !(activeWindow is HotKeyRecorderWindow), !(activeWindow is PermissionsWindow) else { return }
+        guard engine?.isRunning != true else { return notify(L10n.alreadyTyping) }
+        guard AXIsProcessTrusted() else { return notify(L10n.permissionTitle) }
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            return notify(L10n.stopped(.focus, 0, 0, 0))
         }
-        window.onClose = { [weak self] in self?.activeWindow = nil }
-        activeWindow = window
-        window.showWindow()
+        target = pid
+        let text = NSPasteboard.general.string(forType: .string)
+        typingRunID += 1
+        let runID = typingRunID
+        let task = TypingEngine(modifiersHeld: {
+            let flags = CGEventSource.flagsState(.combinedSessionState)
+            return !flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand]).isEmpty
+        }, targetIsCurrent: {
+            DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+        }, onFinish: { [weak self] result in
+            DispatchQueue.main.async { self?.handleTypingFinished(result, runID: runID) }
+        })
+        engine = task
+        setStatusIcon("ellipsis.circle")
+        task.perform(config: config, text: text, queue: .global(qos: .userInitiated))
+        popoverController?.update(currentPopoverState())
     }
-    
-    @objc func showDebugWindow() {
-        // Singleton pattern: only one debug window at a time.
-        if debugWindow == nil {
-            debugWindow = DebugWindow { [weak self] in
-                self?.debugWindow = nil
-            }
+
+    private func handleTypingFinished(_ result: TypingResult, runID: Int) {
+        guard runID == typingRunID else { return }
+        if result.sent > 0 || result.skipped > 0 || result.stop != nil {
+            lastRunText = L10n.lastRunSummary(result.sent, result.skipped, result.stop != nil)
         }
-        debugWindow?.showWindow()
-    }
-    
-    // MARK: - Launch at Login
-    
-    @objc func toggleLaunchAtLogin(_ sender: NSMenuItem) {
-        let plistPath = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/com.hche608.ClipboardTyper.plist")
-        
-        if FileManager.default.fileExists(atPath: plistPath.path) {
-            try? FileManager.default.removeItem(at: plistPath)
-            sender.state = .off
-            sendNotification(title: L10n.appName, body: L10n.launchAtLoginDisabled)
+        guard engine?.isRunning != true else { return }
+        let symbol: String
+        if result.stop != nil {
+            symbol = "xmark.circle"
+        } else if result.skipped > 0 {
+            symbol = "exclamationmark.triangle"
+        } else if result.sent > 0 {
+            symbol = "checkmark.circle"
         } else {
-            let plist = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0">
-            <dict>
-                <key>Label</key>
-                <string>com.hche608.ClipboardTyper</string>
-                <key>ProgramArguments</key>
-                <array>
-                    <string>/Applications/ClipboardTyper.app/Contents/MacOS/ClipboardTyper</string>
-                </array>
-                <key>RunAtLoad</key>
-                <true/>
-            </dict>
-            </plist>
-            """
-            let dir = plistPath.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? plist.write(to: plistPath, atomically: true, encoding: .utf8)
-            sender.state = .on
-            sendNotification(title: L10n.appName, body: L10n.launchAtLoginEnabled)
+            updateStatusMenuUI()
+            return
         }
-    }
-    
-    func updateLaunchAtLoginMenuItem() {
-        let plistPath = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/com.hche608.ClipboardTyper.plist")
-        if let menu = statusItem.menu,
-           let item = menu.items.first(where: { $0.title == L10n.launchAtLogin }) {
-            item.state = FileManager.default.fileExists(atPath: plistPath.path) ? .on : .off
-        }
-    }
-    
-    // MARK: - Accessibility
-    
-    @objc func quit() {
-        NSApplication.shared.terminate(nil)
-    }
-    
-    func checkAccessibilityPermission() {
-        let trusted = AXIsProcessTrusted()
-        
-        if !trusted {
-            let alert = NSAlert()
-            alert.messageText = L10n.permissionTitle
-            alert.informativeText = L10n.permissionMessage
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: L10n.openSettings)
-            alert.addButton(withTitle: L10n.quitButton)
-            
-            // Manually draw rounded corners on app icon for the alert.
-            // NSAlert doesn't auto-clip to macOS icon shape for custom icons.
-            if let iconPath = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
-               let icon = NSImage(contentsOfFile: iconPath) {
-                let size = NSSize(width: 128, height: 128)
-                let rounded = NSImage(size: size)
-                rounded.lockFocus()
-                let rect = NSRect(origin: .zero, size: size)
-                let path = NSBezierPath(roundedRect: rect, xRadius: 24, yRadius: 24)
-                path.addClip()
-                icon.draw(in: rect)
-                rounded.unlockFocus()
-                alert.icon = rounded
-            }
-            
-            NSApp.activate(ignoringOtherApps: true)
-            let response = alert.runModal()
-            
-            if response == .alertFirstButtonReturn {
-                let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-                NSWorkspace.shared.open(url)
-                waitForAccessibility()
-            } else {
-                NSApp.terminate(nil)
-            }
-        }
-    }
-    
-    /// Polls AXIsProcessTrusted() every second for up to 2 minutes.
-    /// Once granted, registers the hotkey and sends launch notification.
-    func waitForAccessibility() {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            for _ in 0..<120 {
-                sleep(1)
-                if AXIsProcessTrusted() {
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
-                        Logger.app.notice("Accessibility permission granted")
-                        self.registerHotKey()
-                        sendNotification(title: L10n.appName, body: L10n.launched + self.currentConfig.displayString)
-                    }
-                    return
-                }
-            }
-            DispatchQueue.main.async {
-                Logger.app.warning("Accessibility permission timeout after 120s")
-                sendNotification(title: L10n.appName, body: L10n.permissionTimeout)
-            }
-        }
+        setStatusIcon(symbol, revertAfter: 2.5)
+        updateStatusMenuUI()
     }
 }
 
-// MARK: - NSMenuDelegate
-
-extension AppDelegate: NSMenuDelegate {
-    // Start memory monitoring only while the menu is visible — no wasted resources when closed.
-    func menuWillOpen(_ menu: NSMenu) {
-        menuMemoryMonitor.start { [weak self] formatted in
-            self?.memoryMenuItem.title = "Memory: \(formatted)"
-        }
-    }
-    
-    func menuDidClose(_ menu: NSMenu) {
-        menuMemoryMonitor.stop()
-    }
-}
-
-// MARK: - Hot Key Handler
-
-// C-style callback required by Carbon RegisterEventHotKey API.
-// Must be a free function (not a method) because Carbon doesn't support closures.
-// Reads clipboard on main thread (where this handler fires), then dispatches
-// typing to background to avoid blocking the main run loop.
-func hotKeyHandler(nextHandler: EventHandlerCallRef?, event: EventRef?, userData: UnsafeMutableRawPointer?) -> OSStatus {
-    guard let delegate = NSApp.delegate as? AppDelegate else { return noErr }
-    let config = delegate.currentConfig
-    let engine = delegate.typingEngine
-    // Read clipboard on main thread — NSPasteboard is not documented as thread-safe.
-    // Also avoids timing issues where clipboard changes between trigger and read.
-    let clipboard = NSPasteboard.general.string(forType: .string)
-    Logger.hotkey.debug("Hotkey triggered, clipboard has \(clipboard?.count ?? 0) chars, dispatching typing engine")
-    DispatchQueue.global(qos: .userInitiated).async {
-        engine.perform(config: config, text: clipboard)
-    }
+private func hotKeyHandler(_ next: EventHandlerCallRef?, _ event: EventRef?, _ data: UnsafeMutableRawPointer?) -> OSStatus {
+    (NSApp.delegate as? AppDelegate)?.trigger()
     return noErr
+}
+
+// MARK: - Global hotkey
+private extension AppDelegate {
+    func checkStatus(_ status: OSStatus) throws {
+        guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+
+    func unregister() throws {
+        guard let binding else { return }
+        try checkStatus(UnregisterEventHotKey(binding))
+        self.binding = nil
+    }
+
+    func register(_ candidate: AppConfig) throws {
+        guard AXIsProcessTrusted() else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(permErr)) }
+        if !handlerInstalled {
+            var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            try checkStatus(InstallEventHandler(GetApplicationEventTarget(), hotKeyHandler, 1, &type, nil, nil))
+            handlerInstalled = true
+        }
+        try unregister()
+        let id = EventHotKeyID(signature: 0x4354_4B59, id: 1)
+        var newBinding: EventHotKeyRef?
+        try checkStatus(RegisterEventHotKey(candidate.keyCode, candidate.carbonModifiers, id,
+                                           GetApplicationEventTarget(), 0, &newBinding))
+        binding = newBinding
+        Logger.hotkey.notice("Global hotkey registered")
+    }
+
+    func registrationError(_ error: Error) {
+        updateStatusMenuUI()
+        let nsError = error as NSError
+        let message = nsError.domain == NSOSStatusErrorDomain
+            ? L10n.hotkeyRegisterFailed(Int32(nsError.code)) : L10n.saveFailed
+        showError(binding == nil ? message + "\n" + L10n.unavailable : message)
+    }
+
+    func saveHotkey(_ key: HotKeyConfig) {
+        var candidate = config
+        candidate.keyCode = key.keyCode
+        candidate.control = key.control
+        candidate.option = key.option
+        candidate.command = key.command
+        candidate.shift = key.shift
+        do {
+            if AXIsProcessTrusted() {
+                try changeBinding(from: config, to: candidate, register: register, save: { try saveConfig($0) })
+            } else {
+                try saveConfig(candidate)
+            }
+            config = candidate
+            updateStatusMenuUI()
+            notify(L10n.hotkeyUpdated(config.displayString))
+        } catch {
+            registrationError(error)
+        }
+    }
+}
+
+// MARK: - Windows
+private extension AppDelegate {
+    private func prepareWindowSwitch<T: ManagedWindow>(to type: T.Type) -> T? {
+        if let existing = activeWindow as? T { return existing }
+        if let existing = activeWindow {
+            let wasRecorder = existing is HotKeyRecorderWindow
+            activeWindow = nil
+            existing.close()
+            if wasRecorder && binding == nil { becomeReady(announce: false) }
+        }
+        return nil
+    }
+
+    @objc func changeHotKey() {
+        closePopover()
+        if let existing = prepareWindowSwitch(to: HotKeyRecorderWindow.self) { return existing.showWindow() }
+        do { try unregister() } catch { return registrationError(error) }
+        let window = HotKeyRecorderWindow(currentConfig: config) { [weak self] in self?.saveHotkey($0) }
+        show(window)
+    }
+
+    @objc func showSpeedSettings() {
+        closePopover()
+        if let existing = prepareWindowSwitch(to: SpeedSettingsWindow.self) { return existing.showWindow() }
+        let window = SpeedSettingsWindow(config: config) { [weak self] speed in
+            guard let self else { return false }
+            var candidate = self.config
+            candidate.interKeyDelay = speed.interKeyDelay
+            candidate.interChunkDelay = speed.interChunkDelay
+            candidate.shiftToggleDelay = speed.shiftToggleDelay
+            candidate.batchSize = speed.batchSize
+            candidate.chunkSize = speed.chunkSize
+            do { try saveConfig(candidate) } catch {
+                self.showError(L10n.saveFailed)
+                return false
+            }
+            self.config = candidate
+            self.notify(L10n.speedUpdated)
+            return true
+        }
+        show(window)
+    }
+
+    func show(_ window: ManagedWindow) {
+        activeWindow = window
+        window.onClose = { [weak self, weak window] in
+            guard let self, self.activeWindow === window else { return }
+            let restore = window is HotKeyRecorderWindow && self.binding == nil
+            self.activeWindow = nil
+            guard restore else { return }
+            self.becomeReady(announce: false)
+        }
+        window.showWindow()
+    }
+
+    @objc func showDebugWindow() {
+        closePopover()
+        if let debugWindow { return debugWindow.showWindow() }
+        let window = DebugWindow()
+        debugWindow = window
+        window.onClose = { [weak self, weak window] in
+            if self?.debugWindow === window { self?.debugWindow = nil }
+        }
+        window.showWindow()
+    }
+}
+
+// MARK: - Permissions & Onboarding
+private extension AppDelegate {
+    func setStatusIcon(_ symbolName: String, revertAfter delay: TimeInterval? = nil) {
+        statusResetWorkItem?.cancel()
+        statusResetWorkItem = nil
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: L10n.appName)
+        image?.isTemplate = true
+        statusItem.button?.image = image
+        statusItem.button?.title = image == nil ? "⌨️" : ""
+        guard let delay else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.statusResetWorkItem = nil
+            self?.updateStatusMenuUI()
+        }
+        statusResetWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    func updateStatusMenuUI() {
+        let axReady = AXIsProcessTrusted()
+        let ready = axReady && isAutomationReady(latestSnapshot.automation)
+        popoverController?.update(currentPopoverState())
+        if engine?.isRunning != true, statusResetWorkItem == nil {
+            setStatusIcon(ready ? "keyboard" : "exclamationmark.triangle")
+        }
+    }
+
+    @objc func appDidBecomeActive() {
+        refreshPermissionState(announce: false)
+    }
+
+    func refreshPermissionState(announce: Bool) {
+        permissionManager.refreshSnapshot(skipNotifications: false) { [weak self] snapshot in
+            guard let self else { return }
+            self.latestSnapshot = snapshot
+            if snapshot.accessibility.isGranted {
+                self.becomeReady(announce: announce, showErrors: false)
+            }
+            self.updateStatusMenuUI()
+        }
+    }
+
+    func becomeReady(announce: Bool = true, showErrors: Bool = false) {
+        guard binding == nil, AXIsProcessTrusted(), !(activeWindow is HotKeyRecorderWindow) else { return }
+        do { try register(config) } catch {
+            if showErrors { registrationError(error) } else { updateStatusMenuUI() }
+            return
+        }
+        updateStatusMenuUI()
+        if announce { notify(L10n.launched + config.displayString) }
+    }
+
+    func checkPermissionOnLaunch() {
+        permissionManager.refreshSnapshot(skipNotifications: false) { [weak self] snapshot in
+            guard let self else { return }
+            self.latestSnapshot = snapshot
+            self.updateStatusMenuUI()
+            if snapshot.requiredGranted {
+                UserDefaults.standard.set(true, forKey: self.onboardingCompletedKey)
+                self.becomeReady(announce: true, showErrors: true)
+            } else if snapshot.accessibility.isGranted && self.isAutomationReady(snapshot.automation) {
+                self.becomeReady(announce: true, showErrors: true)
+            } else {
+                if snapshot.accessibility.isGranted {
+                    self.becomeReady(announce: false)
+                }
+                let completed = UserDefaults.standard.bool(forKey: self.onboardingCompletedKey)
+                self.presentPermissionsWindow(startStep: completed ? .permissions : .welcome)
+            }
+        }
+    }
+
+    @objc func openPermissionsWizard() {
+        closePopover()
+        let completed = UserDefaults.standard.bool(forKey: onboardingCompletedKey)
+        presentPermissionsWindow(startStep: completed ? .permissions : .welcome)
+    }
+
+    @objc func openInputTest() {
+        closePopover()
+        presentPermissionsWindow(startStep: .inputTest)
+    }
+
+    func presentPermissionsWindow(startStep: PermissionsWindow.WizardStep) {
+        if let existing = prepareWindowSwitch(to: PermissionsWindow.self) {
+            existing.selectStep(startStep)
+            return existing.showWindow()
+        }
+        let window = PermissionsWindow(
+            startStep: startStep,
+            config: config,
+            hotkeyDisplay: config.displayString,
+            permissionManager: permissionManager,
+            onPermissionsChanged: { [weak self] snapshot in
+                guard let self else { return }
+                self.latestSnapshot = snapshot
+                if snapshot.accessibility.isGranted {
+                    self.becomeReady(announce: false)
+                }
+                self.updateStatusMenuUI()
+            },
+            onComplete: { [weak self] in
+                guard let self else { return }
+                if self.latestSnapshot.requiredGranted {
+                    UserDefaults.standard.set(true, forKey: self.onboardingCompletedKey)
+                }
+                self.refreshPermissionState(announce: false)
+            },
+            onDefer: { [weak self] in
+                self?.updateStatusMenuUI()
+            }
+        )
+        show(window)
+    }
 }

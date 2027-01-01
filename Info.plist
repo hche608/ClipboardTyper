@@ -19,10 +19,10 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>ClipboardTyper needs accessibility access to simulate keyboard input.</string>
+    <string>ClipboardTyper uses Automation to send keyboard events through System Events.</string>
 </dict>
 </plist>

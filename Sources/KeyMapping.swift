@@ -16,38 +16,7 @@ func keyCodeToDisplay(_ keyCode: UInt32, shift: Bool) -> String {
 // UCKeyTranslate is the only reliable way to map keyCode → display character
 // across different keyboard layouts. Falls back to a hardcoded special keys table.
 func keyCodeToString(_ keyCode: UInt32) -> String {
-    if let inputSource = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
-       let layoutDataRef = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) {
-        let layoutData = unsafeBitCast(layoutDataRef, to: CFData.self) as Data
-        var deadKeyState: UInt32 = 0
-        var chars = [UniChar](repeating: 0, count: 4)
-        var length = 0
-        
-        layoutData.withUnsafeBytes { rawBuffer in
-            let layoutPtr = rawBuffer.bindMemory(to: UCKeyboardLayout.self).baseAddress!
-            UCKeyTranslate(
-                layoutPtr,
-                UInt16(keyCode),
-                UInt16(kUCKeyActionDisplay),
-                0,
-                UInt32(LMGetKbdType()),
-                UInt32(kUCKeyTranslateNoDeadKeysBit),
-                &deadKeyState,
-                chars.count,
-                &length,
-                &chars
-            )
-        }
-        
-        if length > 0 {
-            let result = String(utf16CodeUnits: chars, count: length)
-            if !result.isEmpty && result.unicodeScalars.first?.value ?? 0 >= 32 {
-                return result
-            }
-        }
-    }
-    
-    // Fallback for keys that UCKeyTranslate returns control characters for
+    if let character = layoutCharacter(keyCode) { return character }
     let specialKeys: [UInt32: String] = [
         36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "Esc",
         96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9",
@@ -57,6 +26,24 @@ func keyCodeToString(_ keyCode: UInt32) -> String {
     ]
     return specialKeys[keyCode] ?? "Key\(keyCode)"
 }
+
+private func layoutCharacter(_ code: UInt32) -> String? {
+    guard let key = UInt16(exactly: code),
+          let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+    let data = unsafeBitCast(raw, to: CFData.self) as Data
+    var state: UInt32 = 0
+    var chars = [UniChar](repeating: 0, count: 4)
+    var length = 0
+    let status = data.withUnsafeBytes { bytes -> OSStatus in
+        guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return OSStatus(paramErr) }
+        return UCKeyTranslate(layout, key, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                              UInt32(kUCKeyTranslateNoDeadKeysMask), &state, chars.count, &length, &chars)
+    }
+    guard status == noErr, length > 0, length <= chars.count, chars[0] >= 32 else { return nil }
+    return String(utf16CodeUnits: chars, count: length)
+}
+
 
 // MARK: - Character to Key Code (US QWERTY)
 
