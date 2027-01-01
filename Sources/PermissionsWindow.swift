@@ -24,7 +24,6 @@ final class PermissionsWindow: ManagedWindow {
     private var step: WizardStep
     private var snapshot: PermissionSnapshot
     private var skipNotifications = false
-    private var pollTimer: Timer?
 
     private var testEngine: TypingEngine?
     private var testRunID = 0
@@ -64,18 +63,25 @@ final class PermissionsWindow: ManagedWindow {
 
         super.init(size: NSSize(width: 740, height: 520), title: L10n.permissionsWindowTitle)
         buildChrome()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(applicationDidBecomeActive(_:)),
+            name: NSApplication.didBecomeActiveNotification, object: nil
+        )
         refreshPermissions()
-        startPolling()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     override func releaseResources() {
+        NotificationCenter.default.removeObserver(self)
         closed = true
-        pollTimer?.invalidate()
-        pollTimer = nil
         cancelInputTest()
+    }
+
+    override func showWindow() {
+        refreshPermissions()
+        super.showWindow()
     }
 
     private func cancelInputTest() {
@@ -109,12 +115,8 @@ final class PermissionsWindow: ManagedWindow {
         }
     }
 
-    private func startPolling() {
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
-            self?.refreshPermissions()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        pollTimer = timer
+    @objc private func applicationDidBecomeActive(_ notification: Notification) {
+        refreshPermissions()
     }
 
     // MARK: - Chrome Layout
@@ -667,6 +669,7 @@ final class PermissionsWindow: ManagedWindow {
         if step != target { cancelInputTest() }
         step = target
         renderAll()
+        refreshPermissions()
     }
 
     @objc private func stepSelected(_ sender: NSButton) {

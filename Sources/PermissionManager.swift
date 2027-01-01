@@ -35,6 +35,8 @@ final class PermissionManager {
     private let fetchNotificationStatus: NotificationStatusCheck
     private let requestNotificationAuth: NotificationRequest
     private let openURL: OpenURL
+    private let automationStateLock = NSLock()
+    private var hasConfirmedAutomationGrant = false
 
     init(
         checkAX: @escaping AccessibilityCheck = { prompt in
@@ -92,7 +94,29 @@ final class PermissionManager {
     }
 
     func automationState() -> PermissionState {
-        Self.mapAutomationStatus(checkAE(false))
+        resolvedAutomationState(checkAE(false))
+    }
+
+    private func resolvedAutomationState(_ status: OSStatus) -> PermissionState {
+        switch status {
+        case noErr:
+            automationStateLock.lock()
+            hasConfirmedAutomationGrant = true
+            automationStateLock.unlock()
+            return .granted
+        case OSStatus(errAEEventNotPermitted):
+            automationStateLock.lock()
+            hasConfirmedAutomationGrant = false
+            automationStateLock.unlock()
+            return .denied
+        case OSStatus(procNotFound):
+            automationStateLock.lock()
+            let wasGranted = hasConfirmedAutomationGrant
+            automationStateLock.unlock()
+            return wasGranted ? .granted : .notDetermined
+        default:
+            return Self.mapAutomationStatus(status)
+        }
     }
 
     static func mapAutomationStatus(_ status: OSStatus) -> PermissionState {
@@ -141,7 +165,7 @@ final class PermissionManager {
         DispatchQueue.global(qos: .userInitiated).async { [probeAE] in
             // Running a harmless AppleScript launches System Events if needed,
             // avoiding procNotFound (-600) and reliably triggering the TCC prompt.
-            let state = Self.mapAutomationStatus(probeAE())
+            let state = self.resolvedAutomationState(probeAE())
             DispatchQueue.main.async {
                 if state != .granted {
                     self.openAutomationSettings()

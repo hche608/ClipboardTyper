@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil
         )
+        // Must happen before the launch permission snapshot so a fresh build sees
+        // cleared TCC state and the existing flow can show the permissions wizard.
+        StalePermissionCleanup().runIfBuildChanged()
         checkPermissionOnLaunch()
     }
 
