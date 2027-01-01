@@ -1,6 +1,7 @@
 ---
-inclusion: fileMatch
-fileMatchPattern: "**/*Test*.*"
+trigger: glob
+globs: "**/*Test*.*"
+description: Swift Testing Pro guidelines for test files.
 ---
 # Swift Testing Pro (Paul Hudson / twostraws)
 

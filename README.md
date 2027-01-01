@@ -6,12 +6,13 @@ Type clipboard content as physical keystrokes on macOS — works over RDP where 
 
 ## What it does
 
-ClipboardTyper is a macOS menu bar app that reads your clipboard and simulates real keyboard input using System Events `key code` injection at the IOHIDSystem layer. RDP clients forward these events identically to physical keystrokes, bypassing clipboard paste restrictions.
+ClipboardTyper is a macOS menu bar app. It translates clipboard text to US keyboard codes and asks System Events to send them in batches. Use it only where automated typing is permitted.
 
 ## Requirements
 
-- macOS 14+
-- Accessibility permission (System Settings → Privacy & Security → Accessibility)
+- macOS 14+, US QWERTY target layout and English input mode
+- Accessibility for ClipboardTyper and Automation permission to control System Events
+- Optional notification permission for status and errors
 
 ## Install
 
@@ -30,14 +31,35 @@ cp -R dist/ClipboardTyper.app /Applications/
 
 ## Usage
 
-1. Copy text to clipboard
-2. Focus the target input field (local or remote desktop)
-3. Press hotkey `⌃⌥V` (customizable)
-4. ClipboardTyper types it out character by character
+1. On first launch (or when required permissions are missing), complete the 4-step **Setup & Permissions** wizard (Accessibility, Automation for System Events, optional Notifications, and an in-app Input Test).
+2. Copy text to clipboard.
+3. Focus the target input field (local or remote desktop).
+4. Press hotkey `⌃⌥V` (customizable even before Accessibility is granted).
+5. Release all modifiers within 3 seconds. The app waits at least 300 ms before typing.
+6. Click the menu bar icon to open the popover control center and choose **Stop Typing** to cancel, switch speed presets, or inspect the last run. Repeated hotkeys are ignored.
+
+Keep the intended field focused. Changing foreground applications stops subsequent batches.
+This checks the local process only. It cannot detect a switch between fields, windows or remote
+sessions within that process. An already submitted batch cannot be recalled. Return and Tab
+are real key actions and can submit forms or move focus. Review the clipboard before starting.
+
+The result counts keys submitted locally, skipped characters and unconfirmed input after
+an interruption. A failed batch may have been partially delivered. Verify the destination
+before retrying. Local submission does not confirm remote receipt.
+
+### Debug privacy
+
+Opening Debug Events immediately records key events across applications, including readable
+characters. While monitoring is active, the window counts down five minutes (including sleep)
+before clearing its log and closing. Clicking Stop resets the countdown to five minutes until
+you resume or close the window. Close it before entering sensitive text. Copy Log writes to the
+system clipboard, which is not cleared on close.
 
 ## Features
 
 - ⌨️ Global hotkey trigger (default ⌃⌥V, customizable)
+- 🎛 Menu bar popover control center (live status, last run summary, quick speed presets)
+- 🛡 4-step permissions & onboarding wizard with in-app input test
 - 🎯 Hotkey recorder (press-to-record, not checkbox)
 - 🌐 Bilingual UI (Chinese/English, follows system)
 - 🔔 Native notifications with app icon
@@ -53,9 +75,7 @@ cp -R dist/ClipboardTyper.app /Applications/
 Clipboard → charToKeyCode mapping (US QWERTY)
          → Batch same-shift chars into one AppleScript call
          → System Events `key code {list} using {shift down}`
-         → IOHIDSystem layer injection
-         → RDP client forwards as physical scancodes
-         → Remote Windows receives correct input
+         → Focused application or remote desktop client
 ```
 
 ## App Bundle Structure
@@ -66,7 +86,7 @@ ClipboardTyper.app/
     ├── Info.plist          (LSUIElement, CFBundleIconFile, bundle ID)
     ├── PkgInfo             (APPL???? marker)
     ├── MacOS/
-    │   └── ClipboardTyper  (arm64 Mach-O binary)
+    │   └── ClipboardTyper  (host architecture binary)
     └── Resources/
         ├── AppIcon.icns    (app icon for Finder/Dock)
         └── AppIcon.png     (fallback for notifications)
@@ -82,6 +102,9 @@ Sources/
 ├── Config.swift                # AppConfig persistence (~/.config/ClipboardTyper/)
 ├── KeyMapping.swift            # US QWERTY char→keyCode table + UCKeyTranslate
 ├── ManagedWindow.swift         # Window base class for LSUIElement lifecycle
+├── MenuPopoverViewController.swift # Menu bar popover control center
+├── PermissionManager.swift     # Accessibility, Automation & Notification checks
+├── PermissionsWindow.swift     # 4-step onboarding & permissions wizard
 ├── HotKeyRecorderWindow.swift  # Press-to-record hotkey customization
 ├── SpeedSettingsWindow.swift   # Slider-based speed tuning with presets
 ├── DebugWindow.swift           # Real-time event monitor + memory tracker
@@ -105,7 +128,8 @@ Stored at `~/.config/ClipboardTyper/config.json`:
   "interKeyDelay": 5000,
   "interChunkDelay": 10000,
   "chunkSize": 100,
-  "batchSize": 10
+  "batchSize": 10,
+  "shiftToggleDelay": 30000
 }
 ```
 
@@ -115,35 +139,39 @@ Stored at `~/.config/ClipboardTyper/config.json`:
 | `interChunkDelay` | 10000 μs (10ms) | Extra pause every `chunkSize` chars |
 | `chunkSize` | 100 | Characters before extra pause |
 | `batchSize` | 10 | Characters per AppleScript call |
+| `shiftToggleDelay` | 30000 μs (30ms) | Extra pause on Shift transitions, set by presets |
 
-## Why System Events key code?
-
-| Layer | API | RDP Compatibility |
-|-------|-----|-------------------|
-| IOHIDSystem (kernel) | System Events `key code` | ✅ Indistinguishable from physical keyboard |
-| WindowServer | CGEvent.post() | ❌ RDP ignores Shift modifier flags |
-
-CGEvent posts at the WindowServer layer. Microsoft Remote Desktop ignores CGEvent's Shift modifier flags — all characters arrive as lowercase on the remote side. System Events injects at IOHIDSystem (kernel level), which RDP cannot distinguish from a real keyboard.
-
-## Why not CGEvent?
-
-Two approaches were tested and failed:
-
-1. **CGEvent + Shift flagsChanged**: Remote RDP shows all lowercase. RDP client queries hardware modifier state, doesn't trust CGEvent flags.
-2. **CGEvent + keyboardSetUnicodeString**: Remote shows all "a". RDP only reads keyCode (scan code), ignores unicode string.
-
-See `PasteSimulator-v2.md` for detailed technical analysis.
+Legacy files without the Shift delay use 30 ms. Batch and chunk sizes must be positive.
+Delays are in microseconds, up to one second each. Invalid files trigger a warning and
+defaults for the session. Check the original file before saving new settings.
+The speed estimate assumes full batches except at chunk boundaries and includes chunk pauses.
+Shift changes, special keys and network delay can reduce actual throughput.
 
 ## Known limitations
 
-- US QWERTY layout only — non-ASCII characters (Chinese, emoji) are skipped with a count in the completion notification
-- Remote must be in English input mode (Chinese IME will intercept key codes)
-- Not code-signed — re-authorize Accessibility after each rebuild
+- Unsupported characters, including Chinese characters and emoji, are skipped and counted. CRLF, LF and CR each produce one Return.
+- US QWERTY mapping is fixed. A different target layout or active IME can change the output.
+- The build uses local ad-hoc signing. macOS may require new permissions after a rebuild.
+- Launch at Login records the current executable path. Toggle it off and on again after moving the app.
 
-## Build Requirements
+## Build and test
 
-- Swift 5.9+ toolchain (Xcode 15+ or standalone)
-- No Xcode project needed — pure Swift Package Manager
+Use a Swift 6.0+ toolchain with Xcode 16 or later and the macOS SDK. The package uses Swift 5 language mode.
+
+```bash
+swift test
+./build.sh
+zsh scripts/test-install.sh
+```
+
+Tests record key requests in memory. The installer check stages the built bundle in a temporary
+directory, simulates failures and never launches the app. Actual installation is opt-in via
+`./build.sh --install`. The installer verifies the staged bundle before replacing the existing
+app and restores the old copy if replacement or the launch request fails.
+
+CI tests pull requests and pushes to main/master. A pushed v* tag releases the same ZIP
+that passed the build job. See [v1](PasteSimulator-v1.md) and [v2](PasteSimulator-v2.md)
+for historical designs and experiments.
 
 ## License
 

@@ -1,6 +1,7 @@
 ---
-inclusion: fileMatch
-fileMatchPattern: "**/*.swift"
+trigger: glob
+globs: "**/*.swift"
+description: Swift Concurrency Pro review and coding guidelines for Swift files.
 ---
 # Swift Concurrency Pro (Paul Hudson / twostraws)
 
@@ -10,7 +11,7 @@ Source: https://github.com/twostraws/Swift-Concurrency-Agent-Skill (MIT License)
 
 ## Core Instructions
 
-- Target Swift 5.9+ (this project uses swift-tools-version 5.9, macOS 14+).
+- Target Swift 5.9+ (this project uses swift-tools-version 6.0 with Swift 5 language mode, macOS 14+).
 - Prefer structured concurrency (task groups) over unstructured (`Task {}`).
 - Prefer Swift concurrency over Grand Central Dispatch for new code. GCD is still acceptable in low-level code, framework interop, or performance-critical synchronous work where queues and locks are the right tool.
 - If an API offers both `async`/`await` and closure-based variants, always prefer `async`/`await`.

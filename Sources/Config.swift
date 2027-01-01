@@ -1,6 +1,6 @@
 import Foundation
 import Carbon
-import OSLog
+import Cocoa
 
 let configDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/ClipboardTyper")
 let configFile = configDir.appendingPathComponent("config.json")
@@ -71,7 +71,14 @@ struct AppConfig: Codable, HotKeyDisplayable {
         interChunkDelay = try c.decode(UInt32.self, forKey: .interChunkDelay)
         chunkSize = try c.decode(Int.self, forKey: .chunkSize)
         batchSize = try c.decode(Int.self, forKey: .batchSize)
-        shiftToggleDelay = try c.decodeIfPresent(UInt32.self, forKey: .shiftToggleDelay) ?? Self.defaultConfig.shiftToggleDelay
+        shiftToggleDelay = try c.decodeIfPresent(UInt32.self, forKey: .shiftToggleDelay)
+            ?? Self.defaultConfig.shiftToggleDelay
+        guard chunkSize > 0, batchSize > 0, keyCode <= 127,
+              carbonModifiers != 0 || HotKeyConfig.functionKeys.contains(keyCode),
+              max(interKeyDelay, interChunkDelay, shiftToggleDelay) <= 1_000_000 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "Invalid hotkey, size or delay"))
+        }
     }
     
     init(keyCode: UInt32, control: Bool, option: Bool, shift: Bool, command: Bool,
@@ -105,32 +112,64 @@ struct AppConfig: Codable, HotKeyDisplayable {
 
 // Lightweight struct used only during hotkey recording. Not persisted.
 // Separate from AppConfig because recording doesn't need speed parameters.
-struct HotKeyConfig: HotKeyDisplayable {
+struct HotKeyConfig: HotKeyDisplayable, Equatable {
     var keyCode: UInt32
-    var control: Bool
-    var option: Bool
-    var shift: Bool
-    var command: Bool
+    var control = false
+    var option = false
+    var shift = false
+    var command = false
+
+    static let functionKeys: Set<UInt32> = [
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90
+    ]
+    static let supported: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+
+    enum Recording: Equatable {
+        case cancel, ignore, key(HotKeyConfig)
+    }
+
+    static func record(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Recording {
+        let mods = flags.intersection(supported)
+        if code == 53 && mods.isEmpty { return .cancel }
+        guard code <= 127, !mods.isEmpty || functionKeys.contains(UInt32(code)) else { return .ignore }
+        return .key(HotKeyConfig(keyCode: UInt32(code), control: mods.contains(.control),
+                                 option: mods.contains(.option), shift: mods.contains(.shift),
+                                 command: mods.contains(.command)))
+    }
 }
 
-// MARK: - Config Load/Save
-
-func loadConfig() -> AppConfig {
-    guard let data = try? Data(contentsOf: configFile),
-          let config = try? JSONDecoder().decode(AppConfig.self, from: data) else {
+func loadConfig(from file: URL = configFile) throws -> AppConfig {
+    do {
+        return try JSONDecoder().decode(AppConfig.self, from: Data(contentsOf: file))
+    } catch CocoaError.fileReadNoSuchFile {
         return .defaultConfig
     }
-    return config
 }
 
-func saveConfig(_ config: AppConfig) {
+func saveConfig(_ config: AppConfig, to file: URL = configFile) throws {
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .prettyPrinted
+    try encoder.encode(config).write(to: file, options: .atomic)
+}
+
+func setLogin(_ enabled: Bool, file: URL, executable: String) throws {
+    guard enabled else { return try FileManager.default.removeItem(at: file) }
+    guard !executable.isEmpty else { throw CocoaError(.fileNoSuchFile) }
+    let plist: [String: Any] = ["Label": "com.hche608.ClipboardTyper",
+                                "ProgramArguments": [executable], "RunAtLoad": true]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: file, options: .atomic)
+}
+
+func changeBinding(from old: AppConfig, to candidate: AppConfig,
+                   register: (AppConfig) throws -> Void, save: (AppConfig) throws -> Void) throws {
     do {
-        try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .prettyPrinted
-        let data = try encoder.encode(config)
-        try data.write(to: configFile)
+        try register(candidate)
+        try save(candidate)
     } catch {
-        Logger.app.error("Failed to save config: \(error.localizedDescription)")
+        try register(old)
+        throw error
     }
 }

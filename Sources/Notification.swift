@@ -18,15 +18,15 @@ class NotificationManager {
     
     private init() {}
     
-    /// Call once at app launch. Subsequent sends work regardless of authorization
-    /// state (they just silently fail if denied).
-    func requestAuthorization() {
+    /// Call once when user opts in or at launch if already authorized.
+    func requestAuthorization(completion: @escaping (Bool) -> Void = { _ in }) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, error in
             if let error = error {
                 Logger.app.error("Notification authorization error: \(error.localizedDescription)")
             } else {
                 Logger.app.info("Notification authorization granted: \(granted)")
             }
+            completion(granted)
         }
     }
     
@@ -40,7 +40,9 @@ class NotificationManager {
             content: content,
             trigger: nil  // nil trigger = deliver immediately
         )
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error { Logger.app.error("Notification failed: \((error as NSError).code)") }
+        }
     }
 }
 

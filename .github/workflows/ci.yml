@@ -3,40 +3,46 @@ name: CI
 on:
   push:
     branches: [master, main]
+    tags: ['v*']
   pull_request:
     branches: [master, main]
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
     name: Build & Test
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.app/Contents/Developer
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Show Swift version
         run: swift --version
 
-      - name: Clean build cache
-        run: swift package clean
-
-      - name: Build (release)
-        run: swift build -c release
+      - name: Check packaging scripts
+        run: |
+          for script in build.sh scripts/*.sh; do
+            zsh -n "$script"
+          done
+          command -v shellcheck >/dev/null || brew install shellcheck
+          shellcheck -s bash -x build.sh scripts/*.sh
 
       - name: Run tests
         run: swift test
 
-      - name: Package .app bundle
+      - name: Build and verify release bundle
         run: |
-          chmod +x build.sh
           ./build.sh
+          zsh scripts/test-install.sh
 
-      - name: Create ZIP (preserving macOS metadata)
+      - name: Create ZIP preserving macOS metadata
         run: ditto -c -k --keepParent dist/ClipboardTyper.app ClipboardTyper.zip
 
-      - name: Upload .app artifact
+      - name: Upload verified bundle
         uses: actions/upload-artifact@v5
         with:
           name: ClipboardTyper.app.zip
@@ -47,23 +53,18 @@ jobs:
     name: Create Release
     needs: build-and-test
     runs-on: macos-15
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.app/Contents/Developer
-
-      - name: Build release
-        run: |
-          chmod +x build.sh
-          ./build.sh
-
-      - name: Create ZIP (preserving macOS metadata)
-        run: ditto -c -k --keepParent dist/ClipboardTyper.app ClipboardTyper.zip
+      - name: Download tested bundle
+        uses: actions/download-artifact@v5
+        with:
+          name: ClipboardTyper.app.zip
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: ClipboardTyper.zip
+          fail_on_unmatched_files: true
           generate_release_notes: true
