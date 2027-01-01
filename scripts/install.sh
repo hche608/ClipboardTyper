@@ -1,6 +1,25 @@
 #!/bin/zsh
 set -euo pipefail
 
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+register_bundle() {
+    [[ -x "$LSREGISTER" ]] || {
+        echo "LaunchServices registrar not found: $LSREGISTER" >&2
+        return 1
+    }
+    "$LSREGISTER" -f "$1"
+}
+
+unregister_bundle() {
+    [[ -x "$LSREGISTER" ]] || {
+        echo "LaunchServices registrar not found: $LSREGISTER" >&2
+        return 1
+    }
+    # -u exits nonzero when no record exists for the path, which is expected.
+    "$LSREGISTER" -u "$1" >/dev/null 2>&1 || return 0
+}
+
 verify_bundle() {
     local bundle="$1"
     [[ -x "$bundle/Contents/MacOS/ClipboardTyper" ]] || return 1
@@ -35,33 +54,45 @@ install_bundle() (
     trap 'restore_install' EXIT
     trap 'exit 1' INT TERM HUP
 
-    ditto "$bundle" "$staging/new.app" || return 1
-    verify_bundle "$staging/new.app" || return 1
+    # Remove ghost records left by earlier versions that staged *.app bundles.
+    local legacy
+    for legacy in new.app previous.app rejected.app; do
+        unregister_bundle "$staging/$legacy" || return 1
+    done
+
+    # Staged payloads must not end in .app, or LaunchServices registers the
+    # staging path inside /Applications and leaves a ghost record after the move.
+    ditto "$bundle" "$staging/new.payload" || return 1
+    verify_bundle "$staging/new.payload" || return 1
     if [[ -e "$destination" || -L "$destination" ]]; then
         [[ -d "$destination" && ! -L "$destination" ]] || return 1
         if [[ "$mode" == install ]]; then
             stop_installed_app "$destination" || return 1
         fi
-        mv "$destination" "$staging/previous.app" || return 1
+        mv "$destination" "$staging/previous.payload" || return 1
     fi
     replacing=yes
-    mv "$staging/new.app" "$destination" || return 1
+    mv "$staging/new.payload" "$destination" || return 1
     if [[ "$mode" == install ]]; then
         open "$destination" || return 1
     fi
+    register_bundle "$destination" || return 1
     committed=yes
 )
 
 restore_install() {
     trap '' INT TERM HUP
     if [[ "$committed" == no ]]; then
-        if [[ "$replacing" == yes && ! -e "$staging/new.app" && -e "$destination" ]]; then
-            mv "$destination" "$staging/rejected.app" || return 1
+        if [[ "$replacing" == yes && ! -e "$staging/new.payload" && -e "$destination" ]]; then
+            mv "$destination" "$staging/rejected.payload" || return 1
         fi
-        if [[ -d "$staging/previous.app" ]]; then
-            echo "Restoring old app from $staging/previous.app" >&2
+        if [[ -d "$staging/previous.payload" ]]; then
+            echo "Restoring old app from $staging/previous.payload" >&2
             [[ ! -e "$destination" ]] || return 1
-            mv "$staging/previous.app" "$destination" || return 1
+            mv "$staging/previous.payload" "$destination" || return 1
+        fi
+        if [[ -d "$destination" ]]; then
+            register_bundle "$destination" || return 1
         fi
     fi
     rm -rf "$staging"
