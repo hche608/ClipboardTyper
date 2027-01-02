@@ -23,6 +23,7 @@ final class HotKeyRecorderWindow: ManagedWindow {
     private func buildLayout(_ currentConfig: AppConfig) {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 220))
         contentView = root
+        GlassSurface.install(in: root)
 
         hintLabel = NSTextField(labelWithString: L10n.pressHotKey)
         hintLabel.font = .systemFont(ofSize: 13, weight: .medium)
@@ -41,7 +42,7 @@ final class HotKeyRecorderWindow: ManagedWindow {
 
         let keyCard = NSBox()
         keyCard.boxType = .custom
-        keyCard.cornerRadius = 8
+        keyCard.cornerRadius = 12
         keyCard.borderWidth = 1
         keyCard.borderColor = .separatorColor
         keyCard.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6)

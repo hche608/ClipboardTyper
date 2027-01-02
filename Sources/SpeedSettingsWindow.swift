@@ -85,6 +85,7 @@ final class SpeedSettingsWindow: ManagedWindow {
     private func buildLayout() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 420))
         contentView = root
+        GlassSurface.install(in: root)
 
         Self.configurePresetControl(presetControl, target: self, action: #selector(presetPressed(_:)))
         presetControl.translatesAutoresizingMaskIntoConstraints = false
@@ -114,7 +115,7 @@ final class SpeedSettingsWindow: ManagedWindow {
 
         let card = NSBox()
         card.boxType = .custom
-        card.cornerRadius = 8
+        card.cornerRadius = 12
         card.borderWidth = 1
         card.borderColor = .separatorColor
         card.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6)

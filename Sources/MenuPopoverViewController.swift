@@ -50,6 +50,7 @@ final class MenuPopoverViewController: NSViewController {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 10))
         root.translatesAutoresizingMaskIntoConstraints = false
         view = root
+        GlassSurface.install(in: root)
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -116,7 +117,7 @@ final class MenuPopoverViewController: NSViewController {
 
         let pill = NSBox()
         pill.boxType = .custom
-        pill.cornerRadius = 10
+        pill.cornerRadius = 12
         pill.borderWidth = 0
         pill.fillColor = NSColor.labelColor.withAlphaComponent(0.06)
         pill.contentViewMargins = .zero
@@ -264,7 +265,7 @@ final class MenuPopoverViewController: NSViewController {
     ) -> NSBox {
         let box = NSBox()
         box.boxType = .custom
-        box.cornerRadius = 8
+        box.cornerRadius = 12
         box.borderWidth = 1
         box.borderColor = .separatorColor
         box.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6)
