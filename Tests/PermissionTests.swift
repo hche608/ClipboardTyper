@@ -2,6 +2,12 @@ import Cocoa
 import Testing
 @testable import ClipboardTyper
 
+@MainActor
+private func labels(in view: NSView) -> [String] {
+    let own = (view as? NSTextField).map { [$0.stringValue] } ?? []
+    return own + view.subviews.flatMap { labels(in: $0) }
+}
+
 @Test func automationStatusMapping() {
     #expect(PermissionManager.mapAutomationStatus(noErr) == .granted)
     #expect(PermissionManager.mapAutomationStatus(OSStatus(errAEEventNotPermitted)) == .denied)
@@ -145,7 +151,7 @@ import Testing
 }
 
 @MainActor
-@Test func permissionsWindowStepsHaveNoOverlappingViews() {
+@Test func permissionsWindowShowsPermissionsAndInlineTestOnOnePage() {
     _ = NSApplication.shared
     let manager = PermissionManager(
         checkAX: { _ in false },
@@ -162,20 +168,14 @@ import Testing
     )
     defer { window.close() }
 
-    for step in PermissionsWindow.WizardStep.allCases {
-        window.selectStep(step)
-        let stack = window.contentDocument.subviews.first as? NSStackView
-        #expect(stack != nil)
-        let views = stack?.arrangedSubviews ?? []
-        #expect(!views.isEmpty)
-        for view in views {
-            #expect(view.frame.height > 10)
-            #expect(view.frame.width > 100)
-        }
-        for i in 0..<(views.count - 1) {
-            #expect(!views[i].frame.intersects(views[i + 1].frame))
-        }
-    }
+    let stack = window.contentDocument.subviews.compactMap { $0 as? NSStackView }.first
+    #expect(stack != nil)
+    let titles = stack.map { labels(in: $0) } ?? []
+    #expect(titles.contains(L10n.permissionsTitle))
+    #expect(titles.contains(L10n.inputTestTitle))
+    #expect(window.contentDocument.subviews.count == 1)
+    window.selectStep(.complete)
+    #expect(window.contentDocument.subviews.count == 1)
 }
 
 @MainActor
@@ -201,7 +201,7 @@ import Testing
     vc.view.layoutSubtreeIfNeeded()
     #expect(vc.view.frame.width == 300)
     #expect(vc.view.frame.height > 180)
-    let stack = vc.view.subviews.first as? NSStackView
+    let stack = vc.view.subviews.compactMap { $0 as? NSStackView }.first
     let visible = (stack?.arrangedSubviews ?? []).filter { !$0.isHidden }
     #expect(visible.count >= 5)
     for i in 0..<(visible.count - 1) {
@@ -246,7 +246,7 @@ import Testing
 }
 
 @MainActor
-@Test func permissionsWindowBlocksCompleteStepWithoutRequiredPermissions() {
+@Test func permissionsWindowFooterRefreshesAndKeepsOptionalTestAvailable() {
     _ = NSApplication.shared
     let manager = PermissionManager(
         checkAX: { _ in false },
@@ -263,13 +263,10 @@ import Testing
     )
     defer { window.close() }
     window.selectStep(.complete)
-    let stack = window.contentDocument.subviews.first as? NSStackView
-    let firstTitle = (stack?.arrangedSubviews.first as? NSTextField)?.stringValue ?? ""
-    #expect(firstTitle == L10n.welcomeTitle)
-
-    window.selectStep(.inputTest)
+    let stack = window.contentDocument.subviews.compactMap { $0 as? NSStackView }.first
+    let titles = stack.map { labels(in: $0) } ?? []
+    #expect(titles.contains(L10n.permissionsTitle))
+    #expect(titles.contains(L10n.inputTestTitle))
     window.footerExtraPressed()
-    let stackAfterSkip = window.contentDocument.subviews.first as? NSStackView
-    let titleAfterSkip = (stackAfterSkip?.arrangedSubviews.first as? NSTextField)?.stringValue ?? ""
-    #expect(titleAfterSkip == L10n.inputTestTitle)
+    #expect(window.contentDocument.subviews.count == 1)
 }

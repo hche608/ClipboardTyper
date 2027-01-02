@@ -123,6 +123,7 @@ final class PermissionsWindow: ManagedWindow {
 
     private func buildChrome() {
         guard let root = contentView else { return }
+        GlassSurface.install(in: root)
 
         let sidebar = NSView()
         sidebar.wantsLayer = true
@@ -144,12 +145,12 @@ final class PermissionsWindow: ManagedWindow {
             sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: root.topAnchor),
             sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 196),
+            sidebar.widthAnchor.constraint(equalToConstant: 0),
 
             divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             divider.topAnchor.constraint(equalTo: root.topAnchor),
             divider.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.widthAnchor.constraint(equalToConstant: 0),
 
             mainArea.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
             mainArea.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -307,17 +308,6 @@ final class PermissionsWindow: ManagedWindow {
 
     private func renderSidebar() {
         stepStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for s in WizardStep.allCases {
-            let prefix = isStepDone(s) ? "✓" : "\(s.rawValue + 1)."
-            let btn = NSButton(title: "\(prefix) \(stepTitle(s))", target: self, action: #selector(stepSelected(_:)))
-            btn.tag = s.rawValue
-            btn.bezelStyle = .recessed
-            btn.isBordered = (s == step)
-            btn.font = s == step ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 13)
-            btn.contentTintColor = s == step ? .controlAccentColor : .labelColor
-            btn.isEnabled = !(s == .complete && !snapshot.requiredGranted)
-            stepStack.addArrangedSubview(btn)
-        }
     }
 
     private func renderStepContent() {
@@ -335,41 +325,33 @@ final class PermissionsWindow: ManagedWindow {
             stack.bottomAnchor.constraint(equalTo: contentDocument.bottomAnchor, constant: -22)
         ])
 
-        switch step {
-        case .welcome: populateWelcome(in: stack)
-        case .permissions: populatePermissions(in: stack)
-        case .inputTest: populateInputTest(in: stack)
-        case .complete: populateComplete(in: stack)
-        }
+        let header = NSStackView()
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        let title = NSTextField(labelWithString: L10n.permissionsTitle)
+        title.font = .boldSystemFont(ofSize: 20)
+        let status = NSTextField(labelWithString: snapshot.requiredGranted ? L10n.sideStatusReady : L10n.sideStatusNeeded)
+        status.font = .boldSystemFont(ofSize: 11)
+        status.textColor = snapshot.requiredGranted ? .systemGreen : .systemOrange
+        header.addArrangedSubview(title)
+        header.addArrangedSubview(NSView())
+        header.addArrangedSubview(status)
+        stack.addArrangedSubview(header)
+        header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let lead = makeWrappingLabel(L10n.permissionsLead, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+        stack.addArrangedSubview(lead)
+        lead.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        populatePermissions(in: stack)
+        populateInputTest(in: stack)
         contentView?.layoutSubtreeIfNeeded()
     }
 
     private func renderFooter() {
-        footerExtraButton.isHidden = true
-        footerExtraButton.isEnabled = true
-        switch step {
-        case .welcome:
-            footerLeftButton.title = L10n.setupLater
-            footerNextButton.title = L10n.getStarted
-            footerNextButton.isEnabled = true
-        case .permissions:
-            footerLeftButton.title = L10n.backStep
-            footerExtraButton.title = L10n.refreshStatus
-            footerExtraButton.isHidden = false
-            footerNextButton.title = L10n.nextStep
-            footerNextButton.isEnabled = snapshot.requiredGranted
-        case .inputTest:
-            footerLeftButton.title = L10n.backStep
-            footerExtraButton.title = L10n.skipTest
-            footerExtraButton.isHidden = false
-            footerExtraButton.isEnabled = snapshot.requiredGranted
-            footerNextButton.title = L10n.nextStep
-            footerNextButton.isEnabled = (testMatched == true) && snapshot.requiredGranted
-        case .complete:
-            footerLeftButton.title = L10n.backStep
-            footerNextButton.title = L10n.finishWizard
-            footerNextButton.isEnabled = true
-        }
+        footerLeftButton.title = L10n.revealInFinder
+        footerExtraButton.title = L10n.refreshStatus
+        footerExtraButton.isHidden = false
+        footerNextButton.title = L10n.confirm
+        footerNextButton.isEnabled = true
     }
 
     // MARK: - Step Views
@@ -383,8 +365,6 @@ final class PermissionsWindow: ManagedWindow {
     }
 
     private func populatePermissions(in stack: NSStackView) {
-        addHeader(L10n.permissionsTitle, lead: L10n.permissionsLead, to: stack)
-
         if !snapshot.accessibility.isGranted {
             addBanner(text: L10n.reauthBannerText,
                       buttonTitle: L10n.revealInFinder,
@@ -435,18 +415,20 @@ final class PermissionsWindow: ManagedWindow {
     }
 
     private func populateInputTest(in stack: NSStackView) {
-        addHeader(L10n.inputTestTitle, lead: L10n.inputTestLead, to: stack)
-
-        if !snapshot.requiredGranted {
-            addBanner(text: L10n.inputTestMissingPermBanner,
-                      buttonTitle: L10n.goToPermissions,
-                      action: #selector(goToPermissionsPressed),
-                      to: stack)
-        }
+        let cardContent = NSStackView()
+        cardContent.orientation = .vertical
+        cardContent.alignment = .leading
+        cardContent.spacing = 7
+        let sectionTitle = NSTextField(labelWithString: L10n.inputTestTitle)
+        sectionTitle.font = .boldSystemFont(ofSize: 14)
+        cardContent.addArrangedSubview(sectionTitle)
+        let lead = makeWrappingLabel(L10n.inputTestLead, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)
+        cardContent.addArrangedSubview(lead)
+        lead.widthAnchor.constraint(equalTo: cardContent.widthAnchor).isActive = true
 
         let targetLabel = NSTextField(labelWithString: L10n.targetTextLabel + Self.testTargetText)
         targetLabel.font = .monospacedSystemFont(ofSize: 12, weight: .semibold)
-        stack.addArrangedSubview(targetLabel)
+        cardContent.addArrangedSubview(targetLabel)
 
         let field = NSTextField()
         field.placeholderString = L10n.testInputPlaceholder
@@ -454,8 +436,8 @@ final class PermissionsWindow: ManagedWindow {
         field.stringValue = lastTestOutput
         field.translatesAutoresizingMaskIntoConstraints = false
         activeTestField = field
-        stack.addArrangedSubview(field)
-        field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        cardContent.addArrangedSubview(field)
+        field.widthAnchor.constraint(equalTo: cardContent.widthAnchor).isActive = true
 
         let runBtn = NSButton(
             title: isTypingTest ? L10n.runningInputTest : L10n.runInputTest,
@@ -472,7 +454,7 @@ final class PermissionsWindow: ManagedWindow {
         let row = NSStackView(views: [runBtn, clearBtn])
         row.orientation = .horizontal
         row.spacing = 8
-        stack.addArrangedSubview(row)
+        cardContent.addArrangedSubview(row)
 
         if let matched = testMatched {
             let count = Self.testTargetText.count
@@ -481,9 +463,10 @@ final class PermissionsWindow: ManagedWindow {
                 : L10n.testMismatch(lastTestOutput.count, count))
             let resultLabel = makeWrappingLabel(msg, font: .boldSystemFont(ofSize: 12))
             resultLabel.textColor = matched ? .systemGreen : .systemRed
-            stack.addArrangedSubview(resultLabel)
-            resultLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            cardContent.addArrangedSubview(resultLabel)
+            resultLabel.widthAnchor.constraint(equalTo: cardContent.widthAnchor).isActive = true
         }
+        makeCardBox(content: cardContent, in: stack)
     }
 
     private func populateComplete(in stack: NSStackView) {
@@ -516,7 +499,7 @@ final class PermissionsWindow: ManagedWindow {
     ) {
         let box = NSBox()
         box.boxType = .custom
-        box.cornerRadius = 8
+        box.cornerRadius = 12
         box.borderWidth = 1
         box.borderColor = borderColor
         box.fillColor = fillColor
@@ -665,49 +648,25 @@ final class PermissionsWindow: ManagedWindow {
     // MARK: - Actions
 
     func selectStep(_ target: WizardStep) {
-        if target == .complete && !snapshot.requiredGranted { return }
-        if step != target { cancelInputTest() }
-        step = target
-        renderAll()
         refreshPermissions()
     }
 
     @objc private func stepSelected(_ sender: NSButton) {
-        guard let target = WizardStep(rawValue: sender.tag) else { return }
-        selectStep(target)
+        refreshPermissions()
     }
 
     @objc private func footerLeftPressed() {
-        cancelInputTest()
-        if step == .welcome {
-            onDefer?()
-            close()
-            return
-        }
-        if let prev = WizardStep(rawValue: step.rawValue - 1) {
-            step = prev
-            renderAll()
-        }
+        permissionManager.revealAppInFinder()
     }
 
     @objc func footerExtraPressed() {
-        if step == .permissions {
-            refreshPermissions()
-        } else if step == .inputTest {
-            selectStep(.complete)
-        }
+        refreshPermissions()
     }
 
     @objc private func footerNextPressed() {
         cancelInputTest()
-        if step == .complete {
-            if snapshot.requiredGranted { onComplete?() } else { onDefer?() }
-            close()
-            return
-        }
-        if let next = WizardStep(rawValue: step.rawValue + 1) {
-            selectStep(next)
-        }
+        if snapshot.requiredGranted { onComplete?() } else { onDefer?() }
+        close()
     }
 
     @objc private func openAccessibilityPressed() {

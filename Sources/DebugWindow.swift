@@ -63,10 +63,11 @@ final class DebugWindow: ManagedWindow {
     private func buildContent() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 620, height: 420))
         contentView = root
+        GlassSurface.install(in: root)
 
         let banner = NSBox()
         banner.boxType = .custom
-        banner.cornerRadius = 8
+        banner.cornerRadius = 12
         banner.borderWidth = 1
         banner.borderColor = NSColor.systemOrange.withAlphaComponent(0.45)
         banner.fillColor = NSColor.systemOrange.withAlphaComponent(0.08)
@@ -89,7 +90,7 @@ final class DebugWindow: ManagedWindow {
         let scrollView = makeLogView()
         let logCard = NSBox()
         logCard.boxType = .custom
-        logCard.cornerRadius = 8
+        logCard.cornerRadius = 12
         logCard.borderWidth = 1
         logCard.borderColor = .separatorColor
         logCard.fillColor = .textBackgroundColor
