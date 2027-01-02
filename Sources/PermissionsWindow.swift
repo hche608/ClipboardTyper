@@ -61,7 +61,7 @@ final class PermissionsWindow: ManagedWindow {
         self.onDefer = onDefer
         self.snapshot = permissionManager.currentSnapshot()
 
-        super.init(size: NSSize(width: 660, height: 680), title: L10n.permissionsWindowTitle)
+        super.init(size: NSSize(width: 660, height: 585), title: L10n.permissionsWindowTitle)
         buildChrome()
         NotificationCenter.default.addObserver(
             self, selector: #selector(applicationDidBecomeActive(_:)),
@@ -607,15 +607,14 @@ final class PermissionsWindow: ManagedWindow {
             let secBtn = NSButton(title: secondaryTitle, target: self, action: secondaryAction)
             secBtn.bezelStyle = .rounded
             secBtn.controlSize = .small
+            secBtn.widthAnchor.constraint(equalToConstant: 116).isActive = true
             rightStack.addArrangedSubview(secBtn)
         }
         if let primaryTitle {
             let priBtn = NSButton(title: primaryTitle, target: self, action: primaryAction)
             priBtn.bezelStyle = .rounded
             priBtn.controlSize = .small
-            if secondaryTitle == nil {
-                priBtn.widthAnchor.constraint(equalToConstant: 112).isActive = true
-            }
+            priBtn.widthAnchor.constraint(equalToConstant: 116).isActive = true
             rightStack.addArrangedSubview(priBtn)
         }
 
