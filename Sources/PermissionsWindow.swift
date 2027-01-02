@@ -61,7 +61,7 @@ final class PermissionsWindow: ManagedWindow {
         self.onDefer = onDefer
         self.snapshot = permissionManager.currentSnapshot()
 
-        super.init(size: NSSize(width: 660, height: 585), title: L10n.permissionsWindowTitle)
+        super.init(size: NSSize(width: 660, height: 610), title: L10n.permissionsWindowTitle)
         buildChrome()
         NotificationCenter.default.addObserver(
             self, selector: #selector(applicationDidBecomeActive(_:)),
@@ -555,6 +555,8 @@ final class PermissionsWindow: ManagedWindow {
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 10
+        label.setContentHuggingPriority(.init(1), for: .horizontal)
+        label.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         makeCardBox(
             borderColor: NSColor.systemOrange.withAlphaComponent(0.5),
             fillColor: NSColor.systemOrange.withAlphaComponent(0.08),
@@ -618,7 +620,10 @@ final class PermissionsWindow: ManagedWindow {
             rightStack.addArrangedSubview(priBtn)
         }
 
-        let row = NSStackView(views: [leftStack, rightStack])
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [leftStack, spacer, rightStack])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 12
