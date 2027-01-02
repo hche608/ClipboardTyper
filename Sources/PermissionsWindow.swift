@@ -61,7 +61,7 @@ final class PermissionsWindow: ManagedWindow {
         self.onDefer = onDefer
         self.snapshot = permissionManager.currentSnapshot()
 
-        super.init(size: NSSize(width: 740, height: 520), title: L10n.permissionsWindowTitle)
+        super.init(size: NSSize(width: 660, height: 680), title: L10n.permissionsWindowTitle)
         buildChrome()
         NotificationCenter.default.addObserver(
             self, selector: #selector(applicationDidBecomeActive(_:)),
@@ -347,7 +347,7 @@ final class PermissionsWindow: ManagedWindow {
     }
 
     private func renderFooter() {
-        footerLeftButton.title = L10n.revealInFinder
+        footerLeftButton.isHidden = true
         footerExtraButton.title = L10n.refreshStatus
         footerExtraButton.isHidden = false
         footerNextButton.title = L10n.confirm
