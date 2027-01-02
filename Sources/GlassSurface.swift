@@ -1,25 +1,33 @@
 import Cocoa
-import SwiftUI
 
-/// Shared macOS 14 glass backdrop for AppKit-owned controls.
 @MainActor
 enum GlassSurface {
     static func install(in root: NSView) {
+        if #available(macOS 26, *) {
+            #if compiler(>=6.2)
+            let glass = NSGlassEffectView()
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(glass, positioned: .below, relativeTo: nil)
+            NSLayoutConstraint.activate([
+                glass.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                glass.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                glass.topAnchor.constraint(equalTo: root.topAnchor),
+                glass.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            ])
+            #else
+            installMaterial(in: root)
+            #endif
+        } else {
+            installMaterial(in: root)
+        }
+    }
+
+    private static func installMaterial(in root: NSView) {
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.translatesAutoresizingMaskIntoConstraints = false
-
-        let material = NSHostingView(rootView: Rectangle().fill(.ultraThinMaterial).allowsHitTesting(false))
-        material.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(material)
-        NSLayoutConstraint.activate([
-            material.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            material.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            material.topAnchor.constraint(equalTo: effect.topAnchor),
-            material.bottomAnchor.constraint(equalTo: effect.bottomAnchor)
-        ])
         root.addSubview(effect, positioned: .below, relativeTo: nil)
         NSLayoutConstraint.activate([
             effect.leadingAnchor.constraint(equalTo: root.leadingAnchor),
