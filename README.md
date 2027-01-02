@@ -104,7 +104,8 @@ Sources/
 ├── ManagedWindow.swift         # Window base class for LSUIElement lifecycle
 ├── MenuPopoverViewController.swift # Menu bar popover control center
 ├── PermissionManager.swift     # Accessibility, Automation & Notification checks
-├── PermissionsWindow.swift     # 4-step onboarding & permissions wizard
+├── PermissionsWindow.swift     # 4-step wizard; refreshes on app focus, step change, or Refresh
+├── StalePermissionCleanup.swift # Reset stale TCC grants when build fingerprint changes
 ├── HotKeyRecorderWindow.swift  # Press-to-record hotkey customization
 ├── SpeedSettingsWindow.swift   # Slider-based speed tuning with presets
 ├── DebugWindow.swift           # Real-time event monitor + memory tracker
@@ -151,7 +152,7 @@ Shift changes, special keys and network delay can reduce actual throughput.
 
 - Unsupported characters, including Chinese characters and emoji, are skipped and counted. CRLF, LF and CR each produce one Return.
 - US QWERTY mapping is fixed. A different target layout or active IME can change the output.
-- The build uses local ad-hoc signing. macOS may require new permissions or re-enabling Launch at Login after a rebuild or move.
+- The build uses local ad-hoc signing. macOS may require new permissions or re-enabling Launch at Login after a rebuild or move. On launch with a new build fingerprint, the app automatically resets stale Accessibility and Automation TCC records from prior builds before prompting again.
 
 ## Build and test
 
